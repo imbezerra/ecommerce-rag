@@ -27,9 +27,30 @@ class ProductRepositoryBase(ABC):
         pass
 
     @abstractmethod
-    async def search_similar_products(self, query_embedding: List[float], limit: int = 5) -> List[Product]:
+    async def get_products(
+        self,
+        min_price: Optional[float] = None,
+        max_price: Optional[float] = None,
+        category_name: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0
+    ) -> List[Product]:
         """
-        Busca produtos similares usando busca vetorial de similaridade (pgvector).
+        Retorna uma lista de produtos com base nos filtros informados e paginação.
+        """
+        pass
+
+    @abstractmethod
+    async def search_similar_products(
+        self,
+        query_embedding: List[float],
+        min_price: Optional[float] = None,
+        max_price: Optional[float] = None,
+        category_name: Optional[str] = None,
+        limit: int = 5
+    ) -> List[Product]:
+        """
+        Busca produtos similares usando busca vetorial de similaridade (pgvector) e filtros.
         """
         pass
 
@@ -66,6 +87,62 @@ class PostgresProductRepository(ProductRepositoryBase):
             ) for p in products
         ]
 
-    async def search_similar_products(self, query_embedding: List[float], limit: int = 5) -> List[Product]:
-        # To be implemented with pgvector distance operators later
-        pass
+    async def get_products(
+        self,
+        min_price: Optional[float] = None,
+        max_price: Optional[float] = None,
+        category_name: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0
+    ) -> List[Product]:
+        stmt = select(ProductModel)
+        if min_price is not None:
+            stmt = stmt.where(ProductModel.price >= min_price)
+        if max_price is not None:
+            stmt = stmt.where(ProductModel.price <= max_price)
+        if category_name is not None:
+            stmt = stmt.where(ProductModel.category_name == category_name)
+        
+        stmt = stmt.limit(limit).offset(offset)
+        result = await self.session.execute(stmt)
+        products = result.scalars().all()
+        return [
+            Product(
+                product_id=p.product_id,
+                product_name=p.product_name,
+                price=p.price,
+                freight_value=p.freight_value,
+                category_name=p.category_name
+            ) for p in products
+        ]
+
+    async def search_similar_products(
+        self,
+        query_embedding: List[float],
+        min_price: Optional[float] = None,
+        max_price: Optional[float] = None,
+        category_name: Optional[str] = None,
+        limit: int = 5
+    ) -> List[Product]:
+        stmt = select(ProductModel)
+        if min_price is not None:
+            stmt = stmt.where(ProductModel.price >= min_price)
+        if max_price is not None:
+            stmt = stmt.where(ProductModel.price <= max_price)
+        if category_name is not None:
+            stmt = stmt.where(ProductModel.category_name == category_name)
+        
+        # Ordena pela similaridade de cosseno (pgvector)
+        stmt = stmt.order_by(ProductModel.embedding.cosine_distance(query_embedding)).limit(limit)
+        
+        result = await self.session.execute(stmt)
+        products = result.scalars().all()
+        return [
+            Product(
+                product_id=p.product_id,
+                product_name=p.product_name,
+                price=p.price,
+                freight_value=p.freight_value,
+                category_name=p.category_name
+            ) for p in products
+        ]
