@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+pydantic
+sqlalchemy
+psycopg
+psycopg-binary
+pgvector
+kagglehub[pandas-datasets]
+pandas
+python-dotenv
