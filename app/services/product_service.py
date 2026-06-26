@@ -70,3 +70,19 @@ class ProductService:
             category_name=category_name,
             limit=limit
         )
+
+    async def text_search(
+        self,
+        query: str,
+        min_price: Optional[float] = None,
+        max_price: Optional[float] = None,
+        category_name: Optional[str] = None,
+        limit: int = 5
+    ) -> List[Product]:
+        return await self.repository.search_products_by_text(
+            query=query,
+            min_price=min_price,
+            max_price=max_price,
+            category_name=category_name,
+            limit=limit
+        )

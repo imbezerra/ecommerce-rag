@@ -6,7 +6,7 @@ if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 from fastapi import FastAPI
-from app.routers import product_router
+from app.routers import product_router, assistant_router
 
 app = FastAPI(
     title="Shopping Assistant E-commerce API",
@@ -14,8 +14,9 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Registra os endpoints de produtos
+# Registra os endpoints de produtos e do assistente RAG
 app.include_router(product_router)
+app.include_router(assistant_router)
 
 @app.get("/")
 async def root():

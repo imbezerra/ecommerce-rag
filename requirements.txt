@@ -8,3 +8,4 @@ pgvector
 kagglehub[pandas-datasets]
 pandas
 python-dotenv
+google-genai
