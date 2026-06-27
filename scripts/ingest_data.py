@@ -94,7 +94,7 @@ def ingest_data_from_kaggle():
                         price FLOAT NOT NULL,
                         freight_value FLOAT NOT NULL,
                         category_name VARCHAR NOT NULL,
-                        embedding vector(1536)
+                        embedding vector(768)
                     );
                     TRUNCATE TABLE products; -- Clear old data for a fresh start
                 """)

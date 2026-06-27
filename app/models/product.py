@@ -14,5 +14,5 @@ class ProductModel(Base):
     freight_value: Mapped[float] = mapped_column(Float, nullable=False)
     category_name: Mapped[str] = mapped_column(String, nullable=False)
     
-    # Vector column for semantic search (1536 dimensions for OpenAI text-embedding-3-small)
-    embedding: Mapped[Vector] = mapped_column(Vector(1536), nullable=True)
+    # Vector column for semantic search (768 dimensions — Gemini text-embedding-004)
+    embedding: Mapped[Vector] = mapped_column(Vector(768), nullable=True)

@@ -78,14 +78,46 @@ class AssistantService:
             )
 
         # 2. Retrieval: Busca os produtos no banco com base nos filtros extraídos
-        # Usamos busca textual como fallback seguro caso os embeddings vetoriais da tabela não estejam gerados
-        products = await self.product_service.text_search(
-            query=filters_dict.get("query"),
-            min_price=filters_dict.get("min_price"),
-            max_price=filters_dict.get("max_price"),
-            category_name=filters_dict.get("category_name"),
-            limit=5
-        )
+        # Estratégia: Busca Híbrida com prioridade para busca vetorial semântica
+        products = []
+        query_text = filters_dict.get("query")
+
+        if query_text:
+            # 2a. Tenta a busca VETORIAL SEMÂNTICA (pgvector <=>)
+            # Gera o embedding da query do usuário para comparar com os embeddings dos produtos.
+            # Usamos task_type="RETRIEVAL_QUERY" — diferente de RETRIEVAL_DOCUMENT usado na indexação.
+            # Isso otimiza o vetor para consulta vs. documento, melhorando a relevância.
+            try:
+                query_embedding_response = client.models.embed_content(
+                    model="models/gemini-embedding-001",
+                    contents=[query_text],
+                    config=types.EmbedContentConfig(
+                        task_type="RETRIEVAL_QUERY",
+                        output_dimensionality=768,
+                    ),
+                )
+                query_embedding = query_embedding_response.embeddings[0].values
+
+                products = await self.product_service.vector_search(
+                    query_embedding=query_embedding,
+                    min_price=filters_dict.get("min_price"),
+                    max_price=filters_dict.get("max_price"),
+                    category_name=filters_dict.get("category_name"),
+                    limit=5
+                )
+            except Exception:
+                pass  # Em caso de erro na API de embedding, usamos o fallback textual
+
+        if not products:
+            # 2b. Fallback: Busca TEXTUAL (SQL ILIKE tokenizado)
+            # Usado quando: a query está vazia, não há embeddings gerados, ou a busca vetorial falhou.
+            products = await self.product_service.text_search(
+                query=query_text,
+                min_price=filters_dict.get("min_price"),
+                max_price=filters_dict.get("max_price"),
+                category_name=filters_dict.get("category_name"),
+                limit=5
+            )
 
         # Formata a lista de produtos encontrados para incluir no prompt do modelo
         if products:
@@ -108,10 +140,21 @@ class AssistantService:
 
         Regras importantes de comportamento:
         1. Baseie sua resposta APENAS nos produtos fornecidos acima. Não invente IDs ou produtos fictícios.
-        2. Destaque o preço e a categoria dos produtos recomendados.
-        3. Se não houver produtos correspondentes, explique educadamente e sugira que o usuário experimente buscar outras categorias ou faixas de preço.
-        4. Se o usuário fizer perguntas ofensivas ou assuntos fora do escopo de produtos, sugestões etc, responda educadamente sua funcionalidade.
-        5. Escreva uma resposta simpática, persuasiva e totalmente em português (Brasil).
+        2. TRADUZA os nomes das categorias do inglês para português de forma natural na sua resposta. Exemplos:
+           - 'perfumery' -> 'Perfumaria'
+           - 'health_beauty' -> 'Saúde e Beleza'
+           - 'baby' -> 'Bebês'
+           - 'housewares' -> 'Utilidades Domésticas'
+           - 'sports_leisure' -> 'Esporte e Lazer'
+           - 'watches_gifts' -> 'Relógios e Presentes'
+           - 'stationery' -> 'Papelaria'
+           - 'auto' -> 'Automotivo'
+           - 'bed_bath_table' -> 'Cama, Mesa e Banho'
+        3. Como o banco de dados original não possui nomes comerciais amigáveis para os produtos (apenas IDs e categorias), sua tarefa é GERAR UM NOME COMERCIAL CRIATIVO E REALISTA em português para cada produto de acordo com sua categoria (ex: para a categoria 'perfumery', crie nomes como "Perfume Colônia Intense Masculina", "Fragrância Floral Soft", etc.). 
+           - Sempre associe este nome criado ao ID/Referência original do produto na resposta. Exemplo: "Perfume Colônia Intense (Ref: 00baba5b)".
+        4. Destaque o preço e a categoria (traduzida) dos produtos recomendados.
+        5. Se não houver produtos correspondentes, explique educadamente e sugira que o usuário experimente buscar outras categorias ou faixas de preço.
+        6. Escreva uma resposta simpática, persuasiva e totalmente em português (Brasil).
         """
 
         try:

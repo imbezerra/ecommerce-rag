@@ -71,6 +71,27 @@ class ProductService:
             limit=limit
         )
 
+    async def vector_search(
+        self,
+        query_embedding: List[float],
+        min_price: Optional[float] = None,
+        max_price: Optional[float] = None,
+        category_name: Optional[str] = None,
+        limit: int = 5
+    ) -> List[Product]:
+        """
+        Busca vetorial semântica: recebe um embedding já gerado externamente
+        (pelo AssistantService via API do Gemini) e delega para o pgvector
+        calcular a distância de cosseno (<=>) entre a query e os produtos.
+        """
+        return await self.repository.search_similar_products(
+            query_embedding=query_embedding,
+            min_price=min_price,
+            max_price=max_price,
+            category_name=category_name,
+            limit=limit
+        )
+
     async def text_search(
         self,
         query: str,
@@ -85,4 +106,4 @@ class ProductService:
             max_price=max_price,
             category_name=category_name,
             limit=limit
-        )
+        )
