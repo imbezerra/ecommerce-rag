@@ -9,3 +9,4 @@ kagglehub[pandas-datasets]
 pandas
 python-dotenv
 google-genai
+redis

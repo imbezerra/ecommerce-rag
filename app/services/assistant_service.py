@@ -7,6 +7,7 @@ from google import genai
 from google.genai import types
 
 from app.services.product_service import ProductService
+from app.services.memory_service import MemoryService
 from app.schemas.product import Product
 
 class SearchFilters(BaseModel):
@@ -16,8 +17,9 @@ class SearchFilters(BaseModel):
     category_name: Optional[str] = None
 
 class AssistantService:
-    def __init__(self, product_service: ProductService):
+    def __init__(self, product_service: ProductService, memory_service: MemoryService):
         self.product_service = product_service
+        self.memory_service = memory_service
 
     def _get_client(self) -> genai.Client:
         api_key = os.getenv("GEMINI_API_KEY")
@@ -30,10 +32,55 @@ class AssistantService:
         # O cliente genai inicializa automaticamente com a chave de API fornecida
         return genai.Client(api_key=api_key)
 
-    async def chat_rag(self, user_message: str) -> dict:
+    async def chat_rag(self, user_message: str, session_id: Optional[str] = None) -> dict:
         client = self._get_client()
 
-        # 1. Extração Paramétrica: Usa o Gemini para transformar a mensagem em filtros estruturados
+        # 1. Recuperação do Histórico de Conversa (Memória)
+        history = []
+        if session_id:
+            history = await self.memory_service.get_history(session_id)
+
+        # 2. Reescrita Contextual da Pergunta (Query Reformulation)
+        # Se temos histórico, usamos o Gemini para unificar o contexto em uma única query limpa
+        search_query = user_message
+        if history:
+            # Converte o histórico para texto amigável para o prompt de reescrita
+            history_text = "\n".join([
+                f"{'Cliente' if m['role'] == 'user' else 'Assistente'}: {m['content']}"
+                for m in history
+            ])
+            
+            reformulation_prompt = f"""
+            Com base no histórico da conversa abaixo e na última mensagem enviada pelo cliente, 
+            reescreva a última mensagem de forma que ela seja uma pergunta/busca completa e independente de contexto.
+            
+            Exemplo de comportamento:
+            Histórico:
+            Cliente: Gostaria de ver perfumes até R$ 120.
+            Assistente: Encontrei o Perfume Floral por R$ 100.
+            Última mensagem: E qual o frete dele?
+            Pergunta reescrita: Qual o valor do frete para o perfume de R$ 100?
+
+            Histórico da conversa:
+            {history_text}
+
+            Última mensagem do cliente: "{user_message}"
+            
+            Retorne APENAS o texto da pergunta reescrita, sem explicações, tags ou aspas adicionais.
+            Se a mensagem não necessitar de contexto anterior para fazer sentido (for uma busca totalmente nova), retorne a mensagem original exatamente como está.
+            """
+            try:
+                reformulation_response = client.models.generate_content(
+                    model='gemini-2.5-flash',
+                    contents=reformulation_prompt,
+                    config=types.GenerateContentConfig(temperature=0.0)
+                )
+                search_query = reformulation_response.text.strip()
+            except Exception as e:
+                # Fallback seguro caso ocorra erro
+                pass
+
+        # 3. Extração Paramétrica: Usa o Gemini para transformar a mensagem (ou a reescrita) em filtros estruturados
         extraction_prompt = f"""
         Analise a mensagem de busca de produtos de e-commerce enviada pelo cliente.
         Extraia os filtros de busca para os seguintes campos caso estejam presentes na mensagem:
@@ -54,7 +101,7 @@ class AssistantService:
           * 'computador' ou 'tecnologia' -> 'computers' ou 'computers_accessories'
           * 'telefonia' ou 'celular' -> 'telephony'
 
-        Mensagem do cliente: "{user_message}"
+        Mensagem do cliente: "{search_query}"
         """
 
         try:
@@ -64,29 +111,23 @@ class AssistantService:
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
                     response_schema=SearchFilters,
-                    temperature=0.0 # Temperatura baixa para garantir extração determinística e precisa
+                    temperature=0.0
                 ),
             )
 
             # Converte a resposta JSON em dicionário
             filters_dict = json.loads(extraction_response.text)
         except Exception as e:
-            # Caso ocorra falha na API ou no parse
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"Erro na extração de parâmetros com o Gemini: {str(e)}"
             )
 
-        # 2. Retrieval: Busca os produtos no banco com base nos filtros extraídos
-        # Estratégia: Busca Híbrida com prioridade para busca vetorial semântica
+        # 4. Retrieval: Busca os produtos no banco com base nos filtros extraídos
         products = []
         query_text = filters_dict.get("query")
 
         if query_text:
-            # 2a. Tenta a busca VETORIAL SEMÂNTICA (pgvector <=>)
-            # Gera o embedding da query do usuário para comparar com os embeddings dos produtos.
-            # Usamos task_type="RETRIEVAL_QUERY" — diferente de RETRIEVAL_DOCUMENT usado na indexação.
-            # Isso otimiza o vetor para consulta vs. documento, melhorando a relevância.
             try:
                 query_embedding_response = client.models.embed_content(
                     model="models/gemini-embedding-001",
@@ -106,11 +147,9 @@ class AssistantService:
                     limit=5
                 )
             except Exception:
-                pass  # Em caso de erro na API de embedding, usamos o fallback textual
+                pass
 
         if not products:
-            # 2b. Fallback: Busca TEXTUAL (SQL ILIKE tokenizado)
-            # Usado quando: a query está vazia, não há embeddings gerados, ou a busca vetorial falhou.
             products = await self.product_service.text_search(
                 query=query_text,
                 min_price=filters_dict.get("min_price"),
@@ -119,7 +158,7 @@ class AssistantService:
                 limit=5
             )
 
-        # Formata a lista de produtos encontrados para incluir no prompt do modelo
+        # Formata a lista de produtos encontrados
         if products:
             products_text = "\n".join([
                 f"- Produto ID: {p.product_id} | Nome: {p.product_name} | Preço: R$ {p.price:.2f} | Categoria: {p.category_name}"
@@ -128,12 +167,22 @@ class AssistantService:
         else:
             products_text = "Nenhum produto correspondente encontrado no banco de dados."
 
-        # 3. Augment & Generate: Cria a resposta final enriquecida com os dados dos produtos retornados
+        # 5. Formatação do Histórico para a Resposta Final
+        formatted_history = ""
+        if history:
+            formatted_history = "Histórico das interações anteriores com o cliente:\n"
+            for m in history:
+                role_name = "Cliente" if m["role"] == "user" else "Assistente"
+                formatted_history += f"- {role_name}: {m['content']}\n"
+            formatted_history += "\n"
+
+        # 6. Augment & Generate: Cria a resposta final enriquecida com histórico e produtos
         rag_prompt = f"""
         Você é um assistente de vendas inteligente para um e-commerce integrado a um sistema RAG (Retrieval-Augmented Generation).
         Sua tarefa é responder à pergunta do cliente recomendando de forma amigável os produtos listados abaixo encontrados em nossa base.
 
-        Mensagem do Cliente: "{user_message}"
+        {formatted_history}
+        Mensagem Atual do Cliente: "{user_message}"
 
         Produtos Recuperados da Base de Dados:
         {products_text}
@@ -168,6 +217,11 @@ class AssistantService:
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"Erro na geração de resposta RAG com o Gemini: {str(e)}"
             )
+
+        # 7. Persistência na Memória (Redis)
+        if session_id:
+            await self.memory_service.add_message(session_id, "user", user_message)
+            await self.memory_service.add_message(session_id, "model", reply)
 
         return {
             "response": reply,
