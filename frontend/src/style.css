@@ -1,0 +1,40 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
+
+:root {
+  --bg-color: #060608;
+  /* Fundo de vidro ultrafino característico do macOS Dark System Material */
+  --chat-bg: rgba(255, 255, 255, 0.045);
+  --text-primary: #f3f4f6;
+  --text-secondary: #9ca3af;
+  --user-bubble: rgba(255, 255, 255, 0.08);
+  --user-text: #ffffff;
+  --assistant-bubble: transparent;
+  --assistant-text: #e5e7eb;
+  --border-color: rgba(255, 255, 255, 0.11); /* Linha divisória ultrafina */
+  --input-bg: rgba(0, 0, 0, 0.25);
+  --input-focus: rgba(255, 255, 255, 0.12);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: 'Inter', sans-serif;
+  background: linear-gradient(135deg, #050608 0%, #1b1d22 100%);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  min-height: 100vh;
+}
+
+button {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+textarea {
+  font-family: inherit;
+}
